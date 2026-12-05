@@ -50,6 +50,20 @@ python3 -m kcallai arrive -n 1             # 見本の新着を「いま届い�
 
 秘密（IMAP のパスワード・LINE のトークン・画面のパスワード）は設定ファイルに書かず、環境変数の名前だけを書きます（`examples/env.example`）。
 
+## AI に読ませる窓口（MCP）
+
+Claude Code・Claude Desktop・Codex などの AI から、判定した電話の記録を**読むだけ**で使えます。「先週の失注の理由で多いのは？」「料金の目安を言えていない担当者は？」と聞くと、AI が記録を読んで答えます。
+
+```bash
+claude mcp add kcallai -e KCALLAI_CONFIG=/path/to/kcallai.json -- python3 /path/to/kcallai/kcallai_mcp.py
+# 手元の PC から使うときは ssh 越しに
+claude mcp add kcallai -- ssh <サーバー> python3 /path/to/kcallai/kcallai_mcp.py
+```
+
+道具は `callai_summary`（直近7日のまとめと指摘）・`callai_calls`（電話の一覧）・`callai_call`（1件の判定と音声テキスト）・`callai_callbacks`（折り返しが確認できない電話）の4つです。
+データベースを読み取り専用で開くだけで、取り込み・判定・通知・設定の変更はできません。呼び出しは `outputs/mcp_log.jsonl` に残ります。
+音声テキストにはお客様の名前・電話番号・住所が含まれます。AI に渡してよいかは、御社の個人情報の扱いに合わせて決めてください（社内の Ollama なら社外に出ません）。
+
 ## ライセンス
 
 MIT。株式会社エクスブリッジ。
