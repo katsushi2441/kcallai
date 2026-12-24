@@ -294,12 +294,35 @@ def analyze_all(cfg):
     return n
 
 
+def merge_same_calls(rows):
+    """通知メール（文字なし）と一括ダウンロード（文字あり）の両方から入った同じ通話を1件にまとめる（記録は消さない）。
+    同じ番号で、時刻の差が3分以内のいちばん近い1組だけ。文字のあるほうを残し、メール側の id は merged に控える（前に送ったリンク用）。"""
+    num = lambda r: re.sub(r"\D", "", r.get("caller_number") or "")
+    mails = defaultdict(list)
+    for r in rows:
+        if r["source"] == "tobila_mail" and num(r) and not (r.get("transcript") or "").strip() and _t(r):
+            mails[num(r)].append(r)
+    gone = set()
+    for r in rows:
+        if r["source"] != "tobila_download" or r.get("direction") == "out" or not _t(r):
+            continue
+        near = [(abs((_t(m) - _t(r)).total_seconds()), m["id"], m) for m in mails.get(num(r), []) if m["id"] not in gone]
+        if near and min(near)[0] <= 180:
+            m = min(near)[2]
+            gone.add(m["id"])
+            r["merged"] = m["id"]
+            for k in ("direction", "caller_name", "line_name", "ivr", "staff", "duration_sec", "history_url"):
+                r[k] = r.get(k) or m.get(k)
+    return [r for r in rows if r["id"] not in gone]
+
+
 def load_calls(cfg, d_from=None, d_to=None):
     """calls と判定を結合して返す。日付は started_at の JST 日付で絞る。"""
     con = db.connect(cfg.db)
     rows = db.q(con, """SELECT c.*, a.category, a.outcome, a.reasons, a.checks, a.evidence, a.flags
                         FROM calls c LEFT JOIN analysis a ON a.kind='call' AND a.item_id=c.id ORDER BY c.started_at""")
     con.close()
+    rows = merge_same_calls(rows)
     out = []
     for r in rows:
         d = (r["started_at"] or "")[:10]

@@ -26,6 +26,27 @@ OC_CLASS = {"成約": "won", "失注": "lost", "検討": "pend", "不明": "unk"
 OC_COLOR = {"成約": "#1e8e5a", "失注": "#c0392b", "検討": "#d68910", "不明": "#95a5a6", "不在": "#7f8c8d", "留守電": "#5d6d7e", "営業電話": "#bdc3c7", "対象外": "#d5dbdb"}
 
 
+def qdays(qs, default):
+    """期間（日）。数字でない・範囲の外のときは既定に戻す（500 にしない）。"""
+    v = qs.get("days", [""])[0]
+    return min(int(v), 3650) if re.fullmatch(r"[1-9][0-9]{0,5}", v) else default
+
+
+HIDE = {"imap_host", "imap_user", "subject_contains", "from_contains", "smtp_host", "user", "from", "to", "openai_base_url", "ollama_url",
+        "public_url", "dir", "download_dir", "sample_dir", "outputs", "db", "command", "host"}
+
+
+def masked(v, key=""):
+    """設定の画面に出す前に、宛先・アドレス・場所・合言葉を伏せる（*_env は環境変数の名前なのでそのまま）。"""
+    if isinstance(v, dict):
+        return {k: masked(x, k) for k, x in v.items()}
+    k = key.lower()
+    secret = not k.endswith("_env") and (k in HIDE or re.search(r"password|token|secret|api_key", k))
+    if secret and v not in ("", None, [], False):
+        return f"（{len(v)}件・伏せてあります）" if isinstance(v, list) else "（設定あり・伏せてあります）"
+    return v
+
+
 def cid(i):
     return "call?id=" + urllib.parse.quote(i, safe="")
 
@@ -191,12 +212,13 @@ def page_dashboard(cfg, notice=None):
 
 
 def page_calls(cfg, qs):
-    days = int(qs.get("days", ["14"])[0] or 14)
+    days = qdays(qs, 14)
     oc = qs.get("outcome", [""])[0]
     st = qs.get("staff", [""])[0]
     cat = qs.get("category", [""])[0]
     end = today_jst()
-    rows = rules.load_calls(cfg, ymd(end - dt.timedelta(days=days)), ymd(end))
+    # ほかの画面と同じく、記録のある最後の日から数える（しばらく電話が無い・見本が古いときに0件に見えないように）
+    rows = rules.load_calls(cfg, ymd(min(end, latest_date(cfg)) - dt.timedelta(days=days)), ymd(end))
     staffs = sorted({r["staff"] for r in rows if r.get("staff")})
     cats = sorted({r["category"] for r in rows if r.get("category")})
     if oc == "失注・検討":
@@ -233,7 +255,7 @@ def highlight(text, words):
 
 def page_call(cfg, qs):
     i = qs.get("id", [""])[0]
-    r = next((x for x in rules.load_calls(cfg) if x["id"] == i), None)
+    r = next((x for x in rules.load_calls(cfg) if i in (x["id"], x.get("merged"))), None)
     if not r:
         return shell(cfg, "見つかりません", "<h1>その電話はありません</h1><p><a href='calls'>電話の一覧へ</a></p>", "calls")
     ev = r["evidence"]
@@ -260,7 +282,7 @@ def page_call(cfg, qs):
 
 
 def page_lost(cfg, qs):
-    days = int(qs.get("days", ["30"])[0] or 30)
+    days = qdays(qs, 30)
     end = latest_date(cfg)
     rows = rules.load_calls(cfg, ymd(end - dt.timedelta(days=days - 1)), ymd(end))
     dec = [r for r in rows if r["outcome"] in rules.DECIDED]
@@ -286,7 +308,7 @@ def page_lost(cfg, qs):
 
 
 def page_staff(cfg, qs):
-    days = int(qs.get("days", ["30"])[0] or 30)
+    days = qdays(qs, 30)
     end = latest_date(cfg)
     s, _ = rules.summarize(cfg, end, days)
     cols = ["名乗り", "用件の確認", "お名前", "住所", "料金の目安", "到着の時刻", "復唱", "お礼"]
@@ -356,17 +378,15 @@ def page_report(cfg, qs):
 
 
 def page_settings(cfg, notice=None):
-    raw = json.loads(json.dumps(cfg.raw))
-    if (raw.get("web") or {}).get("password"):
-        raw["web"]["password"] = "********"
+    raw = masked(json.loads(json.dumps(cfg.raw)))
     K = rules.kw(cfg)
     kws = "".join(f"<tr><th>{e(k)}</th><td class=sub>{e('、'.join(v) if v else '（社名の設定を使う）')}</td></tr>" for k, v in K["check"].items())
     rs = "".join(f"<tr><th>{e(k)}</th><td class=sub>{e('、'.join(v))}</td></tr>" for k, v in K["reason"].items())
     log = "\n".join(RUN["log"][-30:])
     o = ["<h1>仕組みと設定</h1>", "<h2>データの流れ</h2>", flow_svg(),
          "<div class='grid g2'><div class=card><h3 style='margin-top:0'>取り込み元</h3><ul>"
-         "<li><b>トビラフォン Cloud</b>: 外線番号ごとの「着信を通知」（メール）。通知には相手先・応答者・通話時間・音声テキストが入ります（公式ヘルプの項目）。着信方式が「コールフロー（IVR）」の番号で使えます。発信は通知されません。</li>"
-         "<li><b>トビラフォンの一括ダウンロード</b>: 通話履歴の「一括操作」で落とせる録音データには、音声テキストと要約のテキストが入ります。発信の分はこれで補います。</li>"
+         "<li><b>トビラフォン Cloud</b>: 外線番号ごとの「着信を通知」（メール）。通知には相手先・応答者・通話時間が入ります。音声テキストが入るのは留守番電話のときだけです（公式ヘルプ）。着信方式が「コールフロー（IVR）」の番号で使えます。発信は通知されません。</li>"
+         "<li><b>トビラフォンの一括ダウンロード</b>: 通話履歴の「一括操作」で落とせる録音データには、音声テキストと要約のテキストが入ります。人が出た電話と発信の分は、これで取り込みます。</li>"
          "<li><b>PLAUD</b>: 公式の CLI（plaud recent / transcript / summary）か MCP で、録音・文字起こし・要約を取り出します。画面の自動操作はしません。</li></ul></div>"
          "<div class=card><h3 style='margin-top:0'>判定と AI</h3><ul><li>成約・失注・検討・理由・応対の確認は、決まった言葉で判定します。AI が無くても全部動きます。</li>"
          "<li>AI は日報の言い換えだけです。Claude Code（claude -p）・Codex・OpenAI 互換の API・社内の Ollama から選べます。数字は日報の中のものだけを使わせます。</li>"
@@ -464,6 +484,8 @@ def make_handler(cfg):
             if path == "login":
                 return self._send(page_login(cfg))
             if not self._authed():
+                if path.startswith("api/"):
+                    return self._send('{"error":"login required"}', 401, "application/json; charset=utf-8")
                 return self._redirect("login")
             pages = {"": lambda: page_dashboard(cfg), "calls": lambda: page_calls(cfg, qs), "call": lambda: page_call(cfg, qs),
                      "lost": lambda: page_lost(cfg, qs), "staff": lambda: page_staff(cfg, qs), "visits": lambda: page_visits(cfg, qs),

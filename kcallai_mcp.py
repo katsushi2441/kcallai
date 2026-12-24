@@ -92,7 +92,7 @@ def calls(a):
 
 def call(a):
     i = str(a.get("id") or "")
-    r = next((x for x in rules.load_calls(CFG) if x["id"] == i), None)
+    r = next((x for x in rules.load_calls(CFG) if i in (x["id"], x.get("merged"))), None)
     if not r:
         raise ValueError("その id の電話はありません（callai_calls の id）")
     return _row(r, transcript=True)

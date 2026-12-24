@@ -1,7 +1,7 @@
 """トビラフォン Cloud の取り込み。
 
 本命は「着信通知メール」。トビラフォン Cloud は外線番号ごとに着信をメール・Slack・Teams へ通知でき、
-通知には相手先名称・相手先電話番号・応答者・通話時間・通話履歴URL・音声テキスト内容が入る（公式ヘルプ
+通知には相手先名称・相手先電話番号・応答者・通話時間・通話履歴URLが入る。音声テキストは留守番電話のときだけ（公式ヘルプ
 cloud-faq.tobilaphone.com/pages/217。着信方式が「コールフロー（IVR）」の番号だけ。発信は通知されない）。
 メールなので、こちらから IMAP で読みに行くだけで済む（受け口のサーバーを外へ公開しない・Webhook 不要）。
 
@@ -190,6 +190,8 @@ def import_download(cfg, path=None):
     """「一括操作」でダウンロードした録音データのテキストファイル（音声テキスト・要約入り）を取り込む。
     1ファイル＝1通話として、通知メールと同じ項目名で読む。項目名が無ければ全文を音声テキストとみなす。"""
     d = cfg.path_of(path or cfg.tobila.get("download_dir", "inbox/tobila_download"))
+    if not os.path.isdir(d):
+        return dict(added=0, skipped=0, note=f"{d} がありません（/ から始まらない場所は、設定ファイルのあるフォルダから数えます）")
     con = db.connect(cfg.db)
     added = skipped = 0
     for root, _, files in os.walk(d):
